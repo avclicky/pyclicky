@@ -4,16 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyclicky"
-version = "0.3.1"
+version = "0.3.2"
 description = "An asynchronous Python client for the Clicky Analytics API."
 readme = "README.md"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 
 authors = [
     { name = "avclicky", email = "pyclicky@getclicky.com" }
 ]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
     "aiohttp>=3.9"
@@ -31,12 +32,11 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 
@@ -50,6 +50,9 @@ test = [
 [tool.setuptools]
 package-dir = {"" = "src"}
 packages = ["pyclicky"]
+
+[tool.setuptools.package-data]
+pyclicky = ["py.typed"]
 
 [project.urls]
 Homepage = "https://github.com/avclicky/pyclicky"

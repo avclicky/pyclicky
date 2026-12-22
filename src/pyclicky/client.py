@@ -1,5 +1,6 @@
 """Async client for the Clicky Web Analytics API."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
@@ -39,21 +40,30 @@ def _serialize(value: Any) -> str | int | float:
     raise TypeError(f"Unsupported query parameter type: {type(value).__name__}")
 
 
-def _coerce(value: Any) -> Any:
-    """Turn Clicky's stringly-typed item values into real Python types."""
+# Canonical integers only: no sign prefix other than "-", no leading zeros, no
+# whitespace or underscores. Converting these and back yields the same string.
+_INT_RE = re.compile(r"0|-?[1-9][0-9]*", re.ASCII)
+_DECIMAL_RE = re.compile(r"-?[0-9]+\.[0-9]+", re.ASCII)
+
+
+def _coerce(value: Any, *, allow_decimal: bool = False) -> Any:
+    """
+    Turn Clicky's stringly-typed numbers into real Python numbers.
+
+    Only strings that are unambiguously numeric are converted, so free text
+    such as "00123", "Infinity", "1e5" or "1_000" is returned unchanged.
+    Decimals ("12.50") are converted only when `allow_decimal` is set, because
+    that conversion is lossy for text that merely looks numeric ("17.10").
+    """
 
     if not isinstance(value, str):
         return value
 
-    try:
+    if _INT_RE.fullmatch(value):
         return int(value)
-    except ValueError:
-        pass
 
-    try:
+    if allow_decimal and _DECIMAL_RE.fullmatch(value):
         return float(value)
-    except ValueError:
-        pass
 
     return value
 
@@ -83,7 +93,7 @@ class ReportItem:
         known = {"title", "value", "value_percent", "url", "stats_url"}
         return cls(
             title=raw.get("title"),
-            value=_coerce(raw.get("value")),
+            value=_coerce(raw.get("value"), allow_decimal=True),
             value_percent=_to_float(raw.get("value_percent")),
             url=raw.get("url"),
             stats_url=raw.get("stats_url"),

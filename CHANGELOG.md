@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.2 — 2026-12-21
+
+### Fixed
+
+- Response values are converted to numbers only when they are unambiguously
+  numeric. Text such as `"00123"`, `"Infinity"`, `"1e5"` and `"1_000"` is no
+  longer turned into a number
+- Package metadata: Python 3.11 is the minimum supported version (3.10 never
+  worked), and the license classifier no longer contradicts the Apache-2.0
+  license
+
+### Changed
+
+- Decimal strings in `ReportItem.extra` (for example `"45.52"`) are now left
+  as strings; only whole numbers are converted there. `ReportItem.value`
+  still converts decimals
+
+### Added
+
+- `py.typed` marker, so type checkers use the package's annotations
+
 ## 0.3.1 — 2026-12-21
 
 ### Fixed
