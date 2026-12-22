@@ -5,9 +5,9 @@ from datetime import date, datetime
 from enum import StrEnum
 from types import TracebackType
 from typing import Any, Optional, Self, Type
+from urllib.parse import quote, quote_plus
 
 import aiohttp
-from aiohttp import ClientConnectorError
 
 from .exceptions import (
     ClickyAPIError,
@@ -58,6 +58,15 @@ def _coerce(value: Any) -> Any:
     return value
 
 
+def _to_float(value: Any) -> float | None:
+    """Parse an optional numeric field, treating missing/empty as None."""
+
+    if value is None or value == "":
+        return None
+
+    return float(value)
+
+
 @dataclass(frozen=True, slots=True)
 class ReportItem:
     """A single row within a date bucket (one page, one country, one goal, ...)."""
@@ -75,9 +84,7 @@ class ReportItem:
         return cls(
             title=raw.get("title"),
             value=_coerce(raw.get("value")),
-            value_percent=(
-                float(raw["value_percent"]) if "value_percent" in raw else None
-            ),
+            value_percent=_to_float(raw.get("value_percent")),
             url=raw.get("url"),
             stats_url=raw.get("stats_url"),
             extra={k: _coerce(v) for k, v in raw.items() if k not in known},
@@ -167,6 +174,8 @@ class ClickyClient:
     ) -> None:
         if not self._external_session and self._session:
             await self._session.close()
+            # Drop the closed session so the client can be entered again.
+            self._session = None
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -176,6 +185,14 @@ class ClickyClient:
                 "Use 'async with ClickyClient(...)' or pass a session."
             )
         return self._session
+
+    def _redact(self, message: str) -> str:
+        """Strip the sitekey from text that may contain the request URL."""
+
+        for secret in {self.sitekey, quote(self.sitekey), quote_plus(self.sitekey)}:
+            if secret:
+                message = message.replace(secret, "***")
+        return message
 
     async def query(
         self,
@@ -206,9 +223,14 @@ class ClickyClient:
             }
         )
 
+        # The sitekey travels in the query string, so aiohttp exceptions (whose
+        # messages and request_info can include the full URL) must never reach
+        # the caller. Everything raised from here is a ClickyAPIError with a
+        # redacted message, and `from None` keeps the original out of tracebacks.
         try:
-            async with self.session.get(self.BASE_URL, params=query) as resp:
-                # Handle explicit HTTP status codes
+            async with self.session.get(
+                self.BASE_URL, params=query, timeout=self._timeout
+            ) as resp:
                 # Clicky's API does not change HTTP status codes explicitly, but
                 # their server infrastructure can produce 503s.
                 if resp.status == 503:
@@ -217,11 +239,17 @@ class ClickyClient:
                 if resp.status == 404:
                     raise InvalidEndpoint()
 
-                resp.raise_for_status()
+                if resp.status >= 400:
+                    raise ClickyAPIError(f"Unexpected HTTP status {resp.status}")
 
                 data = await resp.json(content_type=None)
-        except ClientConnectorError as e:
-            raise ConnectionError(e)
+        except TimeoutError:
+            raise ConnectionError("Request to the Clicky API timed out") from None
+        except aiohttp.ClientError as e:
+            raise ConnectionError(self._redact(f"{type(e).__name__}: {e}")) from None
+        except ValueError:
+            # json.JSONDecodeError / UnicodeDecodeError: e.g. an HTML error page.
+            raise ClickyAPIError("Response was not valid JSON") from None
 
         if not isinstance(data, list) or not data or not isinstance(data[0], dict):
             raise ClickyAPIError(f"Unexpected response payload: {data!r}")
@@ -235,7 +263,12 @@ class ClickyClient:
 
             raise ClickyAPIError(payload["error"])
 
-        return Report._from_raw(payload)
+        try:
+            return Report._from_raw(payload)
+        except (KeyError, ValueError, TypeError, AttributeError) as e:
+            raise ClickyAPIError(
+                f"Malformed response payload ({type(e).__name__}: {e})"
+            ) from e
 
     # ------------------------------------------------------------------
     # Convenience helpers

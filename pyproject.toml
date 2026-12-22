@@ -1,6 +1,10 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "pyclicky"
-version = "0.3.0"
+version = "0.3.1"
 description = "An asynchronous Python client for the Clicky Analytics API."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -43,6 +47,10 @@ test = [
     "python-dotenv",
 ]
 
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["pyclicky"]
+
 [project.urls]
 Homepage = "https://github.com/avclicky/pyclicky"
 Documentation = "https://github.com/avclicky/pyclicky"
@@ -55,6 +63,10 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 88

@@ -3,5 +3,7 @@
 default: true
 
 MD013: false  # Disable line-length checking
+MD024:
+  siblings_only: true  # Allow repeated "Fixed"/"Added" under different versions
 MD033:
   allowed_elements: [img]  # Allow embedded image tags

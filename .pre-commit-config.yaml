@@ -41,6 +41,7 @@ repos:
           - aiozoneinfo
           - arrow
           - pyotp
+          - pytest-asyncio
           - pytest-mypy
           - python-dotenv
   - repo: https://github.com/adrienverge/yamllint
