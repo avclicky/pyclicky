@@ -1,6 +1,7 @@
 """Async client for the Clicky Web Analytics API."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
@@ -204,19 +205,13 @@ class ClickyClient:
                 message = message.replace(secret, "***")
         return message
 
-    async def query(
-        self,
-        report_type: str,
-        **params: Any,
-    ) -> Report:
+    async def _request(self, report_type: str, params: dict[str, Any]) -> list[Any]:
         """
-        Generic API request, returning a typed `Report` rather than Clicky's
-        raw `[{"type": ..., "dates": [{"date": ..., "items": [...]}]}]` payload.
+        Perform one API request and return the raw list of report payloads.
 
-        Example:
-            report = await client.query("visitors", date="today")
-            report.value          # tally reports
-            report.items          # list-style reports
+        Raises a `ClickyAPIError` (or subclass) for every kind of failure:
+        network errors, HTTP errors, non-JSON bodies, unexpected shapes, and
+        errors Clicky reports inside the payload.
         """
 
         query: dict[str, Any] = {
@@ -261,24 +256,104 @@ class ClickyClient:
             # json.JSONDecodeError / UnicodeDecodeError: e.g. an HTML error page.
             raise ClickyAPIError("Response was not valid JSON") from None
 
-        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        if (
+            not isinstance(data, list)
+            or not data
+            or not all(isinstance(payload, dict) for payload in data)
+        ):
             raise ClickyAPIError(f"Unexpected response payload: {data!r}")
 
-        payload = data[0]
-
         # Clicky returns API errors inside the JSON payload.
-        if "error" in payload:
-            if payload["error"] == "Invalid sitekey.":
-                raise AuthenticationError()
+        for payload in data:
+            if "error" in payload:
+                if payload["error"] == "Invalid sitekey.":
+                    raise AuthenticationError()
 
-            raise ClickyAPIError(payload["error"])
+                raise ClickyAPIError(payload["error"])
 
+        return data
+
+    @staticmethod
+    def _parse(payload: dict[str, Any]) -> Report:
         try:
             return Report._from_raw(payload)
         except (KeyError, ValueError, TypeError, AttributeError) as e:
             raise ClickyAPIError(
                 f"Malformed response payload ({type(e).__name__}: {e})"
             ) from e
+
+    async def query(
+        self,
+        report_type: str,
+        **params: Any,
+    ) -> Report:
+        """
+        Generic API request, returning a typed `Report` rather than Clicky's
+        raw `[{"type": ..., "dates": [{"date": ..., "items": [...]}]}]` payload.
+
+        Example:
+            report = await client.query("visitors", date="today")
+            report.value          # tally reports
+            report.items          # list-style reports
+
+        To fetch several report types in one request, use `query_many()`.
+        """
+
+        data = await self._request(report_type, params)
+        return self._parse(data[0])
+
+    async def query_many(
+        self,
+        report_types: Iterable[str],
+        **params: Any,
+    ) -> dict[str, Report]:
+        """
+        Fetch several report types in a single API request.
+
+        Returns a dict keyed by report type, in the order requested. The same
+        `params` (date, limit, ...) apply to every type.
+
+        Example:
+            reports = await client.query_many(
+                ["visitors", "actions", "bounce-rate"], date="today"
+            )
+            reports["visitors"].value
+
+        Note: Clicky does not reject unknown type names. A misspelled type
+        comes back as a report with a value of 0.
+        """
+
+        if isinstance(report_types, str):
+            raise TypeError("report_types must be an iterable of strings, not a str")
+
+        # dict.fromkeys de-duplicates while keeping the requested order.
+        types = list(dict.fromkeys(report_types))
+        if not types:
+            raise ValueError("report_types must not be empty")
+
+        for report_type in types:
+            if (
+                not isinstance(report_type, str)
+                or not report_type
+                or "," in report_type
+                or report_type != report_type.strip()
+            ):
+                raise ValueError(f"Invalid report type: {report_type!r}")
+
+        data = await self._request(",".join(types), params)
+
+        reports: dict[str, Report] = {}
+        for payload in data:
+            report = self._parse(payload)
+            reports.setdefault(report.type, report)
+
+        missing = [t for t in types if t not in reports]
+        if missing:
+            raise ClickyAPIError(
+                f"Response is missing report type(s): {', '.join(missing)}"
+            )
+
+        return {t: reports[t] for t in types}
 
     # ------------------------------------------------------------------
     # Convenience helpers
@@ -287,8 +362,35 @@ class ClickyClient:
     async def visitors(self, **kwargs: Any) -> Report:
         return await self.query("visitors", **kwargs)
 
+    async def visitors_unique(self, **kwargs: Any) -> Report:
+        return await self.query("visitors-unique", **kwargs)
+
+    async def visitors_new(self, **kwargs: Any) -> Report:
+        return await self.query("visitors-new", **kwargs)
+
     async def actions(self, **kwargs: Any) -> Report:
         return await self.query("actions", **kwargs)
+
+    async def actions_pageviews(self, **kwargs: Any) -> Report:
+        return await self.query("actions-pageviews", **kwargs)
+
+    async def actions_downloads(self, **kwargs: Any) -> Report:
+        return await self.query("actions-downloads", **kwargs)
+
+    async def actions_outbounds(self, **kwargs: Any) -> Report:
+        return await self.query("actions-outbounds", **kwargs)
+
+    async def actions_clicks(self, **kwargs: Any) -> Report:
+        return await self.query("actions-clicks", **kwargs)
+
+    async def actions_average(self, **kwargs: Any) -> Report:
+        return await self.query("actions-average", **kwargs)
+
+    async def time_average(self, **kwargs: Any) -> Report:
+        return await self.query("time-average", **kwargs)
+
+    async def bounce_rate(self, **kwargs: Any) -> Report:
+        return await self.query("bounce-rate", **kwargs)
 
     async def pages(self, **kwargs: Any) -> Report:
         return await self.query("pages", **kwargs)

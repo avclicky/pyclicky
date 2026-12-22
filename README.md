@@ -38,6 +38,20 @@ await client.query(
 
 Supports every Clicky report type via `query()`.
 
+## Several reports in one request
+
+```python
+reports = await client.query_many(
+    ["visitors", "actions", "bounce-rate"],
+    date="today",
+)
+print(reports["visitors"].value)
+```
+
+`query_many()` makes a single API call, which is faster than one call per
+report and stays within Clicky's limit on simultaneous requests. Clicky does
+not reject unknown type names: a misspelled type comes back with a value of 0.
+
 ## Development environment
 
 ```sh

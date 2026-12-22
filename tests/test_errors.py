@@ -242,3 +242,124 @@ async def test_external_session_left_open(serve: Serve) -> None:
             async with client:
                 assert (await client.visitors()).value == 5
         assert not session.closed
+
+
+def _tally(report_type: str, value: str) -> dict[str, object]:
+    return {
+        "type": report_type,
+        "dates": [{"date": "2026-08-04", "items": [{"value": value}]}],
+    }
+
+
+async def test_query_many(serve: Serve) -> None:
+    seen: list[str] = []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        seen.append(request.query["type"])
+        assert request.query["date"] == "today"
+        return web.json_response(
+            [
+                _tally("visitors", "144"),
+                _tally("bounce-rate", "97"),
+                _tally("time-total", "1728"),
+            ]
+        )
+
+    await serve(handler)
+    async with ClickyClient(1, SITEKEY) as client:
+        reports = await client.query_many(
+            ["visitors", "bounce-rate", "visitors", "time-total"], date="today"
+        )
+
+    assert seen == ["visitors,bounce-rate,time-total"]
+    assert list(reports) == ["visitors", "bounce-rate", "time-total"]
+    assert reports["visitors"].value == 144
+    assert reports["bounce-rate"].value == 97
+    assert reports["time-total"].value == 1728
+
+
+async def test_query_many_accepts_any_iterable(serve: Serve) -> None:
+    await serve(_json([_tally("visitors", "1"), _tally("actions", "2")]))
+    async with ClickyClient(1, SITEKEY) as client:
+        reports = await client.query_many(t for t in ("visitors", "actions"))
+    assert {k: r.value for k, r in reports.items()} == {"visitors": 1, "actions": 2}
+
+
+async def test_query_many_missing_type(serve: Serve) -> None:
+    await serve(_json([_tally("visitors", "1")]))
+    async with ClickyClient(1, SITEKEY) as client:
+        with pytest.raises(ClickyAPIError, match="actions"):
+            await client.query_many(["visitors", "actions"])
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [{"error": "Invalid sitekey."}],
+        [_tally("visitors", "1"), {"error": "Invalid sitekey."}],
+    ],
+)
+async def test_query_many_auth_error(serve: Serve, payload: object) -> None:
+    await serve(_json(payload))
+    async with ClickyClient(1, SITEKEY) as client:
+        with pytest.raises(AuthenticationError):
+            await client.query_many(["visitors", "actions"])
+
+
+async def test_query_error_in_later_element(serve: Serve) -> None:
+    await serve(_json([_tally("visitors", "1"), {"error": "Something else."}]))
+    async with ClickyClient(1, SITEKEY) as client:
+        with pytest.raises(ClickyAPIError, match="Something else"):
+            await client.query("visitors,actions")
+
+
+async def test_query_many_malformed_element(serve: Serve) -> None:
+    await serve(_json([_tally("visitors", "1"), "oops"]))
+    async with ClickyClient(1, SITEKEY) as client:
+        with pytest.raises(ClickyAPIError):
+            await client.query_many(["visitors", "actions"])
+
+
+@pytest.mark.parametrize(
+    ("types", "error"),
+    [
+        ([], ValueError),
+        ([""], ValueError),
+        (["visitors,actions"], ValueError),
+        ([" visitors"], ValueError),
+        ("visitors", TypeError),
+    ],
+)
+async def test_query_many_rejects_bad_types(
+    types: list[str] | str, error: type[Exception]
+) -> None:
+    client = ClickyClient(1, SITEKEY)
+    with pytest.raises(error):
+        await client.query_many(types)
+
+
+@pytest.mark.parametrize(
+    ("method", "report_type"),
+    [
+        ("visitors_unique", "visitors-unique"),
+        ("visitors_new", "visitors-new"),
+        ("actions_pageviews", "actions-pageviews"),
+        ("actions_downloads", "actions-downloads"),
+        ("actions_outbounds", "actions-outbounds"),
+        ("actions_clicks", "actions-clicks"),
+        ("actions_average", "actions-average"),
+        ("time_average", "time-average"),
+        ("time_total", "time-total"),
+        ("bounce_rate", "bounce-rate"),
+        ("visitors_online", "visitors-online"),
+    ],
+)
+async def test_convenience_methods(serve: Serve, method: str, report_type: str) -> None:
+    async def handler(request: web.Request) -> web.StreamResponse:
+        return web.json_response([_tally(request.query["type"], "3")])
+
+    await serve(handler)
+    async with ClickyClient(1, SITEKEY) as client:
+        report = await getattr(client, method)()
+    assert report.type == report_type
+    assert report.value == 3

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.0 — 2026-12-21
+
+### Added
+
+- `query_many()` fetches several report types in one API request and returns
+  them as a dict keyed by type
+- Convenience methods for the remaining tally reports: `visitors_unique()`,
+  `visitors_new()`, `actions_pageviews()`, `actions_downloads()`,
+  `actions_outbounds()`, `actions_clicks()`, `actions_average()`,
+  `time_average()` and `bounce_rate()`
+
+### Fixed
+
+- An error reported in any element of a response is now raised, not only one
+  in the first element
+
 ## 0.3.2 — 2026-12-21
 
 ### Fixed
